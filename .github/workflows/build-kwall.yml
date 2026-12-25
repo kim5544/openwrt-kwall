@@ -1,0 +1,43 @@
+name: Build KWall Packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      openwrt_branch:
+        description: 'OpenWrt 分支（24.10 出 .ipk，25.12 出 .apk）'
+        required: true
+        default: 'openwrt-24.10'
+        type: choice
+        options:
+          - openwrt-24.10
+          - openwrt-25.12
+      packages:
+        description: '要编译的包名（空格分隔）'
+        required: true
+        default: 'luci-app-kwall sing-box-extended'
+        type: string
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Build with OpenWrt SDK
+        uses: openwrt/gh-action-sdk@main
+        env:
+          ARCH: x86_64-${{ inputs.openwrt_branch }}
+          FEEDNAME: kwall
+          PACKAGES: ${{ inputs.packages }}
+          NO_REFRESH_CHECK: true
+          IGNORE_ERRORS: true
+
+      - name: Upload Packages
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: kwall-${{ inputs.openwrt_branch }}-x86_64
+          path: |
+            bin/packages/x86_64/kwall/*.ipk
+            bin/packages/x86_64/kwall/*.apk
