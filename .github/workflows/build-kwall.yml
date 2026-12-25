@@ -24,14 +24,40 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Build with OpenWrt SDK
-        uses: openwrt/gh-action-sdk@main
-        env:
-          ARCH: x86_64-${{ inputs.openwrt_branch }}
-          FEEDNAME: kwall
-          PACKAGES: ${{ inputs.packages }}
-          NO_REFRESH_CHECK: true
-          IGNORE_ERRORS: true
+      - name: Install Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential curl file gawk gettext git libncurses-dev python3 rsync unzip wget zstd zlib1g-dev
+
+      - name: Download OpenWrt SDK
+        run: |
+          VER="${{ inputs.openwrt_branch }}"
+          VER="${VER#openwrt-}"
+          SDK_BASE="https://downloads.openwrt.org/releases/${VER}-SNAPSHOT/targets/x86/64"
+          SDK_FILE=$(curl -fsSL "${SDK_BASE}/sha256sums" | grep -oE 'openwrt-sdk-[^ ]+\.tar\.(zst|xz)' | head -n 1)
+          echo "Downloading: ${SDK_BASE}/${SDK_FILE}"
+          curl -fSLO "${SDK_BASE}/${SDK_FILE}"
+          mkdir -p sdk
+          tar -xf "${SDK_FILE}" -C sdk --strip-components=1
+
+      - name: Compile Packages
+        run: |
+          cd sdk
+          cp feeds.conf.default feeds.conf
+          echo "src-link kwall ${{ github.workspace }}" >> feeds.conf
+          ./scripts/feeds update -a
+          ./scripts/feeds install -f -p kwall ${{ inputs.packages }}
+          echo "CONFIG_PACKAGE_luci-app-kwall=m" >> .config
+          echo "CONFIG_PACKAGE_luci-i18n-kwall-zh-cn=m" >> .config
+          echo "CONFIG_PACKAGE_sing-box-extended=m" >> .config
+          make defconfig
+          FAILED=0
+          for pkg in ${{ inputs.packages }}; do
+            echo "=== Compiling ${pkg} ==="
+            make "package/${pkg}/compile" -j$(nproc) V=s || make "package/${pkg}/compile" -j1 V=s || FAILED=1
+          done
+          ls -la bin/packages/*/kwall/ || true
+          exit $FAILED
 
       - name: Upload Packages
         if: always()
@@ -39,5 +65,5 @@ jobs:
         with:
           name: kwall-${{ inputs.openwrt_branch }}-x86_64
           path: |
-            bin/packages/x86_64/kwall/*.ipk
-            bin/packages/x86_64/kwall/*.apk
+            sdk/bin/packages/*/kwall/*.ipk
+            sdk/bin/packages/*/kwall/*.apk
