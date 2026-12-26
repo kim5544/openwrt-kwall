@@ -1,6 +1,9 @@
 name: Build KWall Packages
 
 on:
+  schedule:
+    # 北京时间每周二、周五凌晨 4:00 自动检查并编译最新源码
+    - cron: '0 20 * * 1,4'
   workflow_dispatch:
     inputs:
       openwrt_branch:
@@ -31,7 +34,7 @@ jobs:
 
       - name: Download and Extract OpenWrt SDK
         run: |
-          BRANCH_VER="${{ inputs.openwrt_branch }}"
+          BRANCH_VER="${{ inputs.openwrt_branch || 'openwrt-24.10' }}"
           BRANCH_VER="${BRANCH_VER#openwrt-}"
           SDK_URL_BASE="https://downloads.openwrt.org/releases/${BRANCH_VER}-SNAPSHOT/targets/x86/64"
           SDK_FILE=$(curl -s "${SDK_URL_BASE}/" | grep -oE 'openwrt-sdk-[^"]+\.tar\.(zst|xz)' | head -n 1)
@@ -42,20 +45,23 @@ jobs:
 
       - name: Compile Packages
         run: |
+          rm -rf kwall-upstream
+          git clone --depth=1 https://github.com/kiddin9/openwrt-kwall.git kwall-upstream
           cd sdk
           cp feeds.conf.default feeds.conf
-          echo "src-link kwall ${{ github.workspace }}" >> feeds.conf
+          echo "src-link kwall ${{ github.workspace }}/kwall-upstream" >> feeds.conf
           ./scripts/feeds update -a
           rm -rf feeds/packages/lang/golang
           git clone https://github.com/sbwml/packages_lang_golang -b 26.x feeds/packages/lang/golang
           ./scripts/feeds install -a
-          ./scripts/feeds install -f -p kwall ${{ inputs.packages }}
+          PKGS="${{ inputs.packages || 'luci-app-kwall sing-box-extended' }}"
+          ./scripts/feeds install -f -p kwall ${PKGS}
           echo "CONFIG_PACKAGE_luci-app-kwall=m" >> .config
           echo "CONFIG_PACKAGE_luci-i18n-kwall-zh-cn=m" >> .config
           echo "CONFIG_PACKAGE_sing-box-extended=m" >> .config
           make defconfig
           FAILED=0
-          for pkg in ${{ inputs.packages }}; do
+          for pkg in ${PKGS}; do
             echo "=== Compiling ${pkg} ==="
             make "package/${pkg}/compile" -j$(nproc) V=s || make "package/${pkg}/compile" -j1 V=s || FAILED=1
           done
@@ -66,7 +72,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: kwall-packages-${{ inputs.openwrt_branch }}
+          name: kwall-packages-${{ inputs.openwrt_branch || 'openwrt-24.10' }}
           path: |
             sdk/bin/packages/*/kwall/*.ipk
             sdk/bin/packages/*/kwall/*.apk
