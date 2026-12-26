@@ -2,8 +2,8 @@ name: Build KWall Packages
 
 on:
   schedule:
-    # 北京时间每周二、周五凌晨 4:00 自动检查并编译最新源码
-    - cron: '0 20 * * 1,4'
+    # 每天北京时间凌晨 4:00 检查一次原作者是否有更新
+    - cron: '0 20 * * *'
   workflow_dispatch:
     inputs:
       openwrt_branch:
@@ -21,7 +21,41 @@ on:
         type: string
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.check_update.outputs.should_build }}
+    steps:
+      - name: Check Upstream Update
+        id: check_update
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "手动触发，直接开始编译"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          LATEST_DATE=$(curl -fsSL -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            "https://api.github.com/repos/kiddin9/openwrt-kwall/commits?per_page=1" \
+            | jq -r '.[0].commit.committer.date')
+
+          LATEST_TS=$(date -d "$LATEST_DATE" +%s)
+          NOW_TS=$(date +%s)
+          DIFF=$((NOW_TS - LATEST_TS))
+
+          echo "原作者最后更新时间: $LATEST_DATE (距今 ${DIFF} 秒)"
+          # 25 小时 = 90000 秒，留 1 小时余量防止定时任务延迟
+          if [ "$DIFF" -le 90000 ]; then
+            echo "检测到新更新，准备编译"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "过去 25 小时内无更新，跳过编译"
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: check
+    if: needs.check.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
@@ -54,26 +88,4 @@ jobs:
           rm -rf feeds/packages/lang/golang
           git clone https://github.com/sbwml/packages_lang_golang -b 26.x feeds/packages/lang/golang
           ./scripts/feeds install -a
-          PKGS="${{ inputs.packages || 'luci-app-kwall sing-box-extended' }}"
-          ./scripts/feeds install -f -p kwall ${PKGS}
-          echo "CONFIG_PACKAGE_luci-app-kwall=m" >> .config
-          echo "CONFIG_PACKAGE_luci-i18n-kwall-zh-cn=m" >> .config
-          echo "CONFIG_PACKAGE_sing-box-extended=m" >> .config
-          make defconfig
-          FAILED=0
-          for pkg in ${PKGS}; do
-            echo "=== Compiling ${pkg} ==="
-            make "package/${pkg}/compile" -j$(nproc) V=s || make "package/${pkg}/compile" -j1 V=s || FAILED=1
-          done
-          ls -la bin/packages/*/kwall/ || true
-          exit $FAILED
-
-      - name: Upload Packages
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: kwall-packages-${{ inputs.openwrt_branch || 'openwrt-24.10' }}
-          path: |
-            sdk/bin/packages/*/kwall/*.ipk
-            sdk/bin/packages/*/kwall/*.apk
-          if-no-files-found: warn
+          PKGS="${{ inputs.packages || 'luci-app-kwall sing-box
