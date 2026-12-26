@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       openwrt_branch:
-        description: 'OpenWrt 分支（24.10 出 .ipk，25.12 出 .apk）'
+        description: 'OpenWrt 分支 (24.10 出 .ipk, 25.12 出 .apk)'
         required: true
         default: 'openwrt-24.10'
         type: choice
@@ -12,7 +12,7 @@ on:
           - openwrt-24.10
           - openwrt-25.12
       packages:
-        description: '要编译的包名（空格分隔）'
+        description: '要编译的包名 (空格分隔)'
         required: true
         default: 'luci-app-kwall sing-box-extended'
         type: string
@@ -21,22 +21,22 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
+      - name: Checkout Repository
+        uses: actions/checkout@v4
 
-      - name: Install Build Dependencies
+      - name: Install Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential curl file gawk gettext git libncurses-dev python3 rsync unzip wget zstd zlib1g-dev
+          sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev python3-distutils rsync unzip zlib1g-dev file wget zstd
 
-      - name: Download OpenWrt SDK
+      - name: Download and Extract OpenWrt SDK
         run: |
-          VER="${{ inputs.openwrt_branch }}"
-          VER="${VER#openwrt-}"
-          SDK_BASE="https://downloads.openwrt.org/releases/${VER}-SNAPSHOT/targets/x86/64"
-          SDK_FILE=$(curl -fsSL "${SDK_BASE}/sha256sums" | grep -oE 'openwrt-sdk-[^ ]+\.tar\.(zst|xz)' | head -n 1)
-          echo "Downloading: ${SDK_BASE}/${SDK_FILE}"
-          curl -fSLO "${SDK_BASE}/${SDK_FILE}"
+          BRANCH_VER="${{ inputs.openwrt_branch }}"
+          BRANCH_VER="${BRANCH_VER#openwrt-}"
+          SDK_URL_BASE="https://downloads.openwrt.org/releases/${BRANCH_VER}-SNAPSHOT/targets/x86/64"
+          SDK_FILE=$(curl -s "${SDK_URL_BASE}/" | grep -oE 'openwrt-sdk-[^"]+\.tar\.(zst|xz)' | head -n 1)
+          echo "Downloading ${SDK_URL_BASE}/${SDK_FILE}"
+          wget -q "${SDK_URL_BASE}/${SDK_FILE}"
           mkdir -p sdk
           tar -xf "${SDK_FILE}" -C sdk --strip-components=1
 
@@ -47,23 +47,9 @@ jobs:
           echo "src-link kwall ${{ github.workspace }}" >> feeds.conf
           ./scripts/feeds update -a
           ./scripts/feeds install -f -p kwall ${{ inputs.packages }}
+          sed -i 's/GOTOOLCHAIN=local/GOTOOLCHAIN=auto/g' feeds/packages/lang/golang/golang-package.mk feeds/packages/lang/golang/golang-build.sh 2>/dev/null || true
+          export GOTOOLCHAIN=auto
           echo "CONFIG_PACKAGE_luci-app-kwall=m" >> .config
           echo "CONFIG_PACKAGE_luci-i18n-kwall-zh-cn=m" >> .config
           echo "CONFIG_PACKAGE_sing-box-extended=m" >> .config
-          make defconfig
-          FAILED=0
-          for pkg in ${{ inputs.packages }}; do
-            echo "=== Compiling ${pkg} ==="
-            make "package/${pkg}/compile" -j$(nproc) V=s || make "package/${pkg}/compile" -j1 V=s || FAILED=1
-          done
-          ls -la bin/packages/*/kwall/ || true
-          exit $FAILED
-
-      - name: Upload Packages
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: kwall-${{ inputs.openwrt_branch }}-x86_64
-          path: |
-            sdk/bin/packages/*/kwall/*.ipk
-            sdk/bin/packages/*/kwall/*.apk
+          make def
